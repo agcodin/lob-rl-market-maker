@@ -8,6 +8,12 @@ written in place, and a reinforcement learning market maker trained against
 synthetic microstructure flow. Several makers can then compete for the same
 order flow in one shared book.
 
+**[Run the engine in your browser](https://agcodin.github.io/lob-rl-market-maker/).**
+The page runs this C++ engine as WebAssembly on synthetic order flow. You can
+place and cancel orders in the live book and watch your place in the queue.
+
+[![The browser demo with a depth ladder, an order ticket, resting orders with queue position, and a trade tape](docs/img/demo.png)](https://agcodin.github.io/lob-rl-market-maker/)
+
 **Headline numbers.** The engine runs an order-book operation in 3.9 to 5.9 ns
 at the median, between 3.3 and 17.4 times faster than a `std::map` book doing
 the same work. The learned market maker beats the closed-form
@@ -31,6 +37,7 @@ cpp/src/bindings.cpp                                            # pybind11 bridg
 cpp/tests/            test_book.cpp  test_invariants.cpp        # unit + differential
 cpp/support/          reference_book.hpp                        # std::map oracle
 cpp/bench/            bench_latency.cpp                         # tick-to-trade harness
+web/                  lob_wasm.cpp  src/  test/                 # browser demo
 python/lobrl/         flow.py env.py ppo.py baselines.py metrics.py train.py evaluate.py
                       multi_env.py selfplay.py league.py arena.py gap.py   # multi-agent
 tests/                test_engine.py  test_env.py  test_multi.py
@@ -204,6 +211,31 @@ replace operation; cancel and re-add is the only path.
 sanitizer configurations, runs the full C++ suite under both, runs a benchmark
 smoke test that asserts every operation produced a finite positive median, and
 builds the Python extension to run the engine's binding tests.
+
+### WebAssembly build
+
+`web/lob_wasm.cpp` is a thin set of C exports over the same engine headers,
+which needed no changes to compile with Emscripten. It also holds the seeded
+flow generator behind the page, whose orders are synthetic and are not fitted to
+market data. The page itself is plain JavaScript with no dependencies.
+
+```bash
+make web        # needs emcc, writes the static site to web/dist
+make web-test   # also needs Node 22 or later and Chrome
+```
+
+`web/test/differential.mjs` replays 250,000 seeded operations through the
+WebAssembly build and through a separate order book written in JavaScript. After
+every operation it compares each price level, each resting order with its queue
+position, and every event the engine emitted. `web/test/smoke.mjs` then uses the
+page in headless Chrome at desktop, tablet and phone sizes.
+
+The benchmark button on the page times WebAssembly on the visitor's machine. Its
+workloads differ from `make bench`, so its results do not belong beside the
+native latency table above.
+
+`.github/workflows/web.yml` builds the page with a pinned Emscripten image, runs
+both tests, and deploys `web/dist` to GitHub Pages from `main`.
 
 ## 2. Python bridge (`pybind11`)
 
