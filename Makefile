@@ -1,7 +1,7 @@
 PY := .venv/bin/python
 PIP := .venv/bin/pip
 
-.PHONY: venv install bench bench-py test cpp-test cpp-test-san train eval selfplay sweep league dashboard overnight overnight-stop arena-status perf clean
+.PHONY: venv install bench bench-py test cpp-test cpp-test-san train eval selfplay sweep league dashboard overnight overnight-stop arena-status perf web web-test clean
 
 venv:
 	python3 -m venv .venv && $(PIP) install -U pip wheel setuptools
@@ -70,6 +70,14 @@ overnight-stop:
 
 arena-status:
 	@cat runs/arena/status.json
+
+# --- browser demo --------------------------------------------------------
+web:
+	./web/build.sh
+
+web-test: web
+	node web/test/differential.mjs
+	node web/test/smoke.mjs
 
 perf:
 	./scripts/profile_perf.sh

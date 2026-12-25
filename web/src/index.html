@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Limit order book, C++20 engine in WebAssembly</title>
+<meta name="description" content="A C++20 matching engine compiled to WebAssembly, with a live depth ladder, your own orders and queue position, and a benchmark that runs on your machine.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%232f6fb0' d='M1 9h9v2H1zM1 12h13v2H1z'/%3E%3Cpath fill='%23b4532a' d='M1 2h12v2H1zM1 5h7v2H1z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<link rel="preload" href="lob.wasm" as="fetch" crossorigin>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="top">
+  <h1>Limit order book</h1>
+  <p>The C++20 matching engine from <a href="https://github.com/agcodin/lob-rl-market-maker">lob-rl-market-maker</a>, compiled to WebAssembly and running in this tab. The order flow is synthetic and comes from a seeded generator, so no real market data is used.</p>
+</header>
+
+<noscript><p class="notice">This page needs JavaScript to run the engine.</p></noscript>
+<p class="notice" id="failure" role="alert" hidden></p>
+
+<section class="bar" aria-label="Simulation controls">
+  <div class="group">
+    <button type="button" id="pause">Pause</button>
+    <button type="button" id="step" disabled>Step</button>
+  </div>
+  <fieldset class="segments" id="speed">
+    <legend>Operations per second</legend>
+    <label><input type="radio" name="speed" value="5"><span>5</span></label>
+    <label><input type="radio" name="speed" value="50" checked><span>50</span></label>
+    <label><input type="radio" name="speed" value="500"><span>500</span></label>
+    <label><input type="radio" name="speed" value="5000"><span>5k</span></label>
+    <label><input type="radio" name="speed" value="50000"><span>50k</span></label>
+  </fieldset>
+  <form class="group" id="restart">
+    <label for="seed">Seed</label>
+    <input id="seed" type="number" min="0" max="4294967295" step="1" value="7" required inputmode="numeric">
+    <button>Restart</button>
+  </form>
+</section>
+
+<dl class="stats">
+  <div><dt>Bid</dt><dd id="s-bid" class="bid">-</dd></div>
+  <div><dt>Ask</dt><dd id="s-ask" class="ask">-</dd></div>
+  <div><dt>Spread</dt><dd id="s-spread">-</dd></div>
+  <div><dt>Last trade</dt><dd id="s-last">-</dd></div>
+  <div><dt>Shares traded</dt><dd id="s-volume">-</dd></div>
+  <div><dt>Resting orders</dt><dd id="s-resting">-</dd></div>
+  <div><dt>Engine events</dt><dd id="s-events">-</dd></div>
+</dl>
+
+<main>
+  <section class="panel ladder" aria-labelledby="h-ladder">
+    <h2 id="h-ladder">Depth</h2>
+    <table id="ladder">
+      <thead><tr>
+        <th scope="col" class="own">Yours</th>
+        <th scope="col" class="n">Orders</th>
+        <th scope="col">Bid size</th>
+        <th scope="col" class="px">Price</th>
+        <th scope="col" class="left">Ask size</th>
+        <th scope="col" class="n left">Orders</th>
+        <th scope="col" class="own left">Yours</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="hint">Select a size to copy its side and price into the ticket. Arrow keys move along the prices.</p>
+  </section>
+
+  <section class="panel ticket" aria-labelledby="h-ticket">
+    <h2 id="h-ticket">Order ticket</h2>
+    <form id="ticket">
+      <div class="pair">
+        <fieldset class="segments wide side">
+          <legend>Side</legend>
+          <label><input type="radio" name="side" value="0" checked><span>Buy</span></label>
+          <label><input type="radio" name="side" value="1"><span>Sell</span></label>
+        </fieldset>
+        <fieldset class="segments wide">
+          <legend>Type</legend>
+          <label><input type="radio" name="type" value="limit" checked><span>Limit</span></label>
+          <label><input type="radio" name="type" value="market"><span>Market</span></label>
+        </fieldset>
+      </div>
+      <div class="pair">
+        <div class="field">
+          <label for="price">Price</label>
+          <input id="price" type="number" min="0.01" max="1310.71" step="0.01" required inputmode="decimal">
+        </div>
+        <div class="field">
+          <label for="qty">Quantity</label>
+          <input id="qty" type="number" min="1" max="9999" step="1" value="50" required inputmode="numeric">
+        </div>
+      </div>
+      <div class="pair" id="pegs">
+        <button type="button" data-touch="0">At best bid</button>
+        <button type="button" data-touch="1">At best ask</button>
+      </div>
+      <button class="submit" id="submit">Buy limit</button>
+    </form>
+    <p id="status" role="status">Your orders join the same book as the flow.</p>
+  </section>
+
+  <section class="panel orders" aria-labelledby="h-orders">
+    <div class="head"><h2 id="h-orders" tabindex="-1">Your resting orders</h2><button type="button" id="cancel-all" disabled>Cancel all</button></div>
+    <table id="orders">
+      <thead><tr>
+        <th scope="col" class="left">Side</th><th scope="col">Price</th><th scope="col">Left</th>
+        <th scope="col" class="left">Place in queue</th><th scope="col"><span class="hidden">Cancel</span></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="empty" id="no-orders">A limit order that does not trade at once will rest here.</p>
+  </section>
+
+  <section class="panel fills" aria-labelledby="h-fills">
+    <h2 id="h-fills">Your fills</h2>
+    <table id="fills">
+      <thead><tr><th scope="col" class="left">Event</th><th scope="col" class="left">Side</th><th scope="col">Price</th><th scope="col">Size</th><th scope="col" class="left">Role</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="empty" id="no-fills">Trades against your orders will be listed here.</p>
+  </section>
+
+  <section class="panel tape" aria-labelledby="h-tape">
+    <h2 id="h-tape">Trades</h2>
+    <table id="tape">
+      <thead><tr><th scope="col" class="left">Event</th><th scope="col">Price</th><th scope="col">Size</th><th scope="col" class="left">Taker</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+</main>
+
+<section class="panel bench" aria-labelledby="h-bench">
+  <div class="head"><h2 id="h-bench">Benchmark</h2><button type="button" id="bench">Run benchmark on this machine</button></div>
+  <table id="results">
+    <thead><tr>
+      <th scope="col" class="left">Workload</th><th scope="col">Ops per second</th><th scope="col">Mean ns/op</th>
+      <th scope="col" class="range">Batch range, ns/op</th>
+    </tr></thead>
+    <tbody>
+      <tr data-workload="mixed"><th scope="row">Mixed limits, cancels and market orders</th><td>-</td><td>-</td><td class="range">-</td></tr>
+      <tr data-workload="add_cancel"><th scope="row">Rest an order, cancel a random one</th><td>-</td><td>-</td><td class="range">-</td></tr>
+      <tr data-workload="add_take"><th scope="row">Rest an order, take it out</th><td>-</td><td>-</td><td class="range">-</td></tr>
+      <tr data-workload="snapshot"><th scope="row">Read ten levels a side</th><td>-</td><td>-</td><td class="range">-</td></tr>
+    </tbody>
+  </table>
+  <p id="bench-status" role="status">The run takes a few seconds, in a worker with its own copy of the engine. The simulation pauses meanwhile.</p>
+  <p>These figures measure WebAssembly in your browser on your machine. They are separate from the 3.9 to 5.9 ns medians in the README, which come from a native build on an Apple M5 Pro and time different workloads. Browser clocks are too coarse to time one operation, so each batch runs many thousands of them between two clock reads.</p>
+</section>
+
+<footer>
+  <p>The page only draws what the engine reports. Sizes, order counts and queue positions are read from the C++ book, and trades come from its event ring. A <a href="https://github.com/agcodin/lob-rl-market-maker/blob/main/web/test/differential.mjs">differential test</a> replays 250,000 operations through this WebAssembly build and a separate JavaScript book, then compares every level, order and fill.</p>
+</footer>
+</body>
+</html>
