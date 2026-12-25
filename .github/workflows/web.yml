@@ -1,0 +1,62 @@
+name: Web demo
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: WebAssembly build and tests
+    runs-on: ubuntu-latest
+    env:
+      # emscripten/emsdk:7.0.2
+      EMSDK_IMAGE: emscripten/emsdk@sha256:9f78217316c4aab1c0aaf1f610d179a3a8da739f0afc17869f832bd53e57a392
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Build
+        run: docker run --rm -v "$PWD:/src" -w /src "$EMSDK_IMAGE" ./web/build.sh
+
+      - name: Differential test against the JavaScript reference book
+        run: node web/test/differential.mjs
+
+      - name: Use the page in headless Chrome
+        run: node web/test/smoke.mjs screenshots
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: web/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
